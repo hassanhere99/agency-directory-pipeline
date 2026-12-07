@@ -3,12 +3,14 @@ import pg from "pg";
 import { CCD_NOT_OPERATING_STATUSES } from "./agencies/ccd-columns.ts";
 import { type ImportReport, importAgencies } from "./agencies/import.ts";
 import { ENCODINGS } from "./agencies/read-csv.ts";
+import { crawlCommand } from "./crawl-cli.ts";
 import { migrate } from "./db/migrate.ts";
 import { DEFAULT_LIMITS, type Limits } from "./discovery/discover-site.ts";
 import { discoverState } from "./discovery/discover-state.ts";
 import { type EvalReport, evaluate } from "./discovery/eval.ts";
 import { PoliteHttpClient, userAgentFor } from "./discovery/polite-client.ts";
-import { confirmSource, listSources, type Source } from "./discovery/sources.ts";
+import { confirmSource, listSources, type Source, setFetchMode } from "./discovery/sources.ts";
+import { takeNetworkLock } from "./network-lock.ts";
 
 const USAGE = `Usage:
   pnpm cli migrate
@@ -17,7 +19,14 @@ const USAGE = `Usage:
                     [--max-requests N]
   pnpm cli discover eval <labels.csv>
   pnpm cli sources list [--state XX]
-  pnpm cli sources confirm <nces_id> <url>`;
+  pnpm cli sources confirm <nces_id> <url>
+  pnpm cli sources render <nces_id> auto|static|browser
+  pnpm cli crawl enqueue --state XX [--limit N] [--confirmed-only] [--include-closed]
+                         [--max-pages N] [--max-requests N]
+  pnpm cli crawl work [--until-empty]
+  pnpm cli crawl status [--state XX]
+  pnpm cli crawl schedule --state XX (--cron "0 3 * * 1" [the enqueue flags] | --off)
+  pnpm cli crawl schedule`;
 
 async function main(args: string[]): Promise<void> {
   const { values, positionals } = parseArgs({
@@ -30,6 +39,11 @@ async function main(args: string[]): Promise<void> {
       "include-closed": { type: "boolean", default: false },
       "max-depth": { type: "string" },
       "max-requests": { type: "string" },
+      "max-pages": { type: "string" },
+      "confirmed-only": { type: "boolean", default: false },
+      "until-empty": { type: "boolean", default: false },
+      cron: { type: "string" },
+      off: { type: "boolean", default: false },
     },
   });
   const [command, subcommand, file, url] = positionals;
@@ -63,6 +77,7 @@ async function main(args: string[]): Promise<void> {
     };
     const http = new PoliteHttpClient({ userAgent: userAgentFor(process.env.CONTACT_EMAIL) });
     await withClient(async (client) => {
+      await takeNetworkLock(client);
       await discoverState(client, http, {
         state,
         limits,
@@ -113,6 +128,38 @@ async function main(args: string[]): Promise<void> {
       console.log(`Confirmed ${url} for ${ncesId}.`);
     });
     return;
+  }
+
+  if (command === "sources" && subcommand === "render" && file && url && positionals.length === 4) {
+    const modes = { auto: null, static: "static", browser: "browser" } as const;
+    if (!Object.hasOwn(modes, url)) throw new Error(USAGE);
+    await withClient(async (client) => {
+      await setFetchMode(client, file, modes[url as keyof typeof modes]);
+      console.log(`${file} is now fetched as: ${url}.`);
+    });
+    return;
+  }
+
+  if (command === "crawl" && subcommand && positionals.length === 2) {
+    const state = values.state === undefined ? undefined : requireState(values.state);
+    const limit = wholeNumber("--limit", values.limit, 1);
+    const maxPages = wholeNumber("--max-pages", values["max-pages"], 1);
+    const maxRequests = wholeNumber("--max-requests", values["max-requests"], 2);
+    const enqueue = {
+      ...(limit !== undefined && { limit }),
+      ...(maxPages !== undefined && { maxPages }),
+      ...(maxRequests !== undefined && { maxRequests }),
+      confirmedOnly: values["confirmed-only"],
+      includeClosed: values["include-closed"],
+    };
+    const done = await crawlCommand(subcommand, {
+      state,
+      enqueue,
+      untilEmpty: values["until-empty"],
+      cron: values.cron,
+      off: values.off,
+    });
+    if (done) return;
   }
 
   throw new Error(USAGE);
