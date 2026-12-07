@@ -1,0 +1,11 @@
+SCHOOL_YEAR,ST,LEA_NAME,LEAID,PHONE,WEBSITE,SY_STATUS_TEXT,LEA_TYPE_TEXT
+2099-2100,CA,Example Valley Unified,0699901,(555)555-0101,www.valley.example.org,Open,Regular public school district
+2099-2100,CA,"Sample Hills, Joint Elementary",0699902,(555)555-0102,HTTPS://Hills.Example.org/home#top,Open,Regular public school district
+2099-2100,CA,Placeholder Mesa Union,0699903,(555)555-0103,N/A,Closed,Regular public school district
+2099-2100,CA,Invented Creek High,0699904,(555)555-0104,,Open,Regular public school district
+2099-2100,CA,Short Id District,699905,(555)555-0105,,Open,Regular public school district
+2099-2100,CA,,0699906,(555)555-0106,,Open,Regular public school district
+2099-2100,CA,Example Valley Unified Again,0699901,(555)555-0101,,Open,Regular public school district
+2099-2100,CA,Truncated Row District,0699907
+2099-2100,,No State District,0699908,(555)555-0108,,Open,Regular public school district
+2099-2100,NV,Fictional Basin County,3299901,(555)555-0109,basin.example.org,Open,Regular public school district
