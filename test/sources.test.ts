@@ -42,24 +42,28 @@ beforeEach(async () => {
   await addAgency("0699903", sites.at("gone.test/"));
 });
 
-async function addAgency(id: string, website: string | null) {
+async function addAgency(id: string, website: string | null, status: string | null = null) {
   await db.client.query(
-    "INSERT INTO agencies (nces_id, name, state, website_url) VALUES ($1, $2, 'CA', $3)",
-    [id, `Example ${id}`, website],
+    "INSERT INTO agencies (nces_id, name, state, website_url, status) VALUES ($1, $2, 'CA', $3, $4)",
+    [id, `Example ${id}`, website, status],
   );
 }
 
 // A new client each time, as each CLI run has.
-async function run(limit?: number) {
+async function run(options: { limit?: number; includeClosed?: boolean } = {}) {
   const client = sites.client();
   const checked: string[] = [];
+  let skipped = 0;
   await discoverState(db.client, client, {
     state: "CA",
-    ...(limit !== undefined && { limit }),
+    ...options,
+    onSelected: (counts) => {
+      skipped = counts.skipped;
+    },
     onResult: (ncesId) => checked.push(ncesId),
   });
   await client.close();
-  return checked;
+  return Object.assign(checked, { skipped });
 }
 
 const sources = () => listSources(db.client, "CA");
@@ -77,8 +81,44 @@ it("records an outcome for every district", async () => {
 });
 
 it("takes unchecked districts first, then the oldest", async () => {
-  expect(await run(2)).toEqual(["0699901", "0699902"]);
-  expect(await run(2)).toEqual(["0699903", "0699901"]);
+  expect([...(await run({ limit: 2 }))]).toEqual(["0699901", "0699902"]);
+  expect([...(await run({ limit: 2 }))]).toEqual(["0699903", "0699901"]);
+});
+
+it("skips districts that are not operating, counts them and still lists them", async () => {
+  await addAgency("0699911", sites.at("closed.test/"), "Closed");
+  await addAgency("0699912", sites.at("inactive.test/"), "Inactive");
+  await addAgency("0699913", sites.at("future.test/"), "FUTURE");
+  // These count as operating, as do the three agencies with no status.
+  await addAgency("0699914", null, "Open");
+  await addAgency("0699915", null, "Changed Boundary/Agency");
+  await addAgency("0699916", null, "A value we have never seen");
+  await addAgency("0699917", null, "");
+
+  const checked = await run();
+
+  expect([...checked]).toEqual(
+    ["01", "02", "03", "14", "15", "16", "17"].map((end) => `06999${end}`),
+  );
+  expect(checked.skipped).toBe(3);
+  expect(sites.paths().filter((path) => /^(closed|inactive|future)\.test/.test(path))).toEqual([]);
+  expect((await sources()).filter((source) => source.outcome === null)).toMatchObject([
+    { nces_id: "0699911", status: "Closed" },
+    { nces_id: "0699912", status: "Inactive" },
+    { nces_id: "0699913", status: "FUTURE" },
+  ]);
+  // The count covers the state, not just the districts a limit selects.
+  expect((await run({ limit: 1 })).skipped).toBe(3);
+});
+
+it("checks them too when asked", async () => {
+  await addAgency("0699911", sites.at("closed.test/"), "Closed");
+
+  const checked = await run({ includeClosed: true });
+
+  expect(checked).toContain("0699911");
+  expect(checked.skipped).toBe(0);
+  expect(sites.paths()).toContain("closed.test/robots.txt");
 });
 
 it("gives the same rows when run again", async () => {

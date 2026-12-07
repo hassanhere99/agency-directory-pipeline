@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util";
 import pg from "pg";
+import { CCD_NOT_OPERATING_STATUSES } from "./agencies/ccd-columns.ts";
 import { type ImportReport, importAgencies } from "./agencies/import.ts";
 import { ENCODINGS } from "./agencies/read-csv.ts";
 import { migrate } from "./db/migrate.ts";
@@ -12,7 +13,8 @@ import { confirmSource, listSources, type Source } from "./discovery/sources.ts"
 const USAGE = `Usage:
   pnpm cli migrate
   pnpm cli agencies import --state XX [--encoding windows-1252] <file.csv>
-  pnpm cli discover --state XX [--limit N] [--max-depth N] [--max-requests N]
+  pnpm cli discover --state XX [--limit N] [--include-closed] [--max-depth N]
+                    [--max-requests N]
   pnpm cli discover eval <labels.csv>
   pnpm cli sources list [--state XX]
   pnpm cli sources confirm <nces_id> <url>`;
@@ -25,6 +27,7 @@ async function main(args: string[]): Promise<void> {
       state: { type: "string" },
       encoding: { type: "string", default: "utf-8" },
       limit: { type: "string" },
+      "include-closed": { type: "boolean", default: false },
       "max-depth": { type: "string" },
       "max-requests": { type: "string" },
     },
@@ -60,9 +63,20 @@ async function main(args: string[]): Promise<void> {
     };
     const http = new PoliteHttpClient({ userAgent: userAgentFor(process.env.CONTACT_EMAIL) });
     await withClient(async (client) => {
-      const selected = await discoverState(client, http, {
+      await discoverState(client, http, {
         state,
         limits,
+        includeClosed: values["include-closed"],
+        onSelected: ({ selected, skipped }) => {
+          if (skipped > 0) {
+            console.log(
+              `Skipped ${skipped} closed, inactive or future districts. ` +
+                "Use --include-closed to check them.",
+            );
+          } else if (selected === 0) {
+            console.log(`No agencies for ${state}. Import them first.`);
+          }
+        },
         ...(limit !== undefined && { limit }),
         onResult: (ncesId, result) => {
           const message = result.message ? `  ${result.message}` : "";
@@ -71,7 +85,6 @@ async function main(args: string[]): Promise<void> {
           );
         },
       });
-      if (selected === 0) console.log(`No agencies for ${state}. Import them first.`);
     }).finally(() => http.close());
     return;
   }
@@ -122,7 +135,9 @@ function wholeNumber(flag: string, value: string | undefined, min: number): numb
 
 function printSources(sources: Source[]): void {
   for (const source of sources) {
-    console.log(`${source.nces_id}  ${source.name}  [${source.outcome ?? "not run"}]`);
+    const notOperating = CCD_NOT_OPERATING_STATUSES.includes(source.status?.toLowerCase() ?? "");
+    const status = notOperating ? `  status: ${source.status}` : "";
+    console.log(`${source.nces_id}  ${source.name}  [${source.outcome ?? "not run"}]${status}`);
     if (source.message) console.log(`  ${source.message}`);
     if (source.confirmed_url) console.log(`  confirmed: ${source.confirmed_url}`);
     for (const [index, candidate] of source.candidates.slice(0, 3).entries()) {

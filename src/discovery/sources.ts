@@ -58,6 +58,8 @@ export async function confirmSource(client: pg.Client, ncesId: string, url: stri
 export type Source = {
   nces_id: string;
   name: string;
+  /** SY_STATUS_TEXT from the agency file. */
+  status: string | null;
   outcome: SiteResult["outcome"] | null;
   message: string | null;
   confirmed_url: string | null;
@@ -67,7 +69,7 @@ export type Source = {
 /** Every agency, including those discovery has not run for. */
 export async function listSources(client: pg.Client, state?: string): Promise<Source[]> {
   const result = await client.query<Source>(
-    `SELECT a.nces_id, a.name, o.outcome, o.message, c.url AS confirmed_url,
+    `SELECT a.nces_id, a.name, a.status, o.outcome, o.message, c.url AS confirmed_url,
             COALESCE(
               (SELECT json_agg(json_build_object(
                         'url', s.url, 'score', s.score, 'reasons', s.reasons,

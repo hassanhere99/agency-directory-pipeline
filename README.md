@@ -95,6 +95,12 @@ Each district gets one outcome: `found`, `nothing_found`, `blocked_by_robots` or
 with a message where there is something to say. `found` means there are candidates, not that
 the first one is right.
 
+- Districts whose `SY_STATUS_TEXT` is `Closed`, `Inactive` or `Future` are skipped and
+  counted, and `sources list` still shows them. `--include-closed` checks them too. Any other
+  or empty value counts as open. NCES
+  [lists those three as nonoperating](https://nces.ed.gov/ccd/tables/202223_summary_1.asp).
+  The exact strings are **not** checked against NCES or a downloaded LEA file: they come from
+  a [third party copy of the 2017-18 school record layout](https://github.com/mpatricia01/public_requests_eda/blob/b358ed55a8041f7abe8443548bcd4a2b13ab625f/data/ccd_directory_dictionary_1718.csv).
 - `--limit N` takes districts never checked first, then those checked longest ago.
 - `--max-depth` (default 2) is how many links away from the home page it will fetch.
 - `--max-requests` (default 15) counts every request for a site, including `robots.txt`,

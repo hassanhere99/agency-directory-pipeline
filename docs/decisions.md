@@ -102,3 +102,12 @@
 - Rejected: a trained classifier.
 - Why: there is no labelled data yet, and a wrong result can be explained.
 - Cost: the weights are guesses until `discover eval` has been run on real labels.
+
+## Skip districts that are not operating
+
+- Choice: skip `Closed`, `Inactive` and `Future` unless `--include-closed`. Unknown or empty
+  status counts as open.
+- Rejected: crawling every district, or only those marked `Open`.
+- Why: no requests for districts that should not be in the directory, and a new or misread
+  value cannot silently drop a district.
+- Cost: it is the status at the start of the school year, so a later closure is missed.
