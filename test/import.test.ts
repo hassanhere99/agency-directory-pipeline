@@ -24,7 +24,7 @@ afterAll(async () => {
   if (dir) await rm(dir, { recursive: true });
 });
 beforeEach(async () => {
-  await db.client.query("TRUNCATE agencies");
+  await db.client.query("TRUNCATE agencies CASCADE");
 });
 
 async function writeTemp(name: string, content: string | Buffer): Promise<string> {
