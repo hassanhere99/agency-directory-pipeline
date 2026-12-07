@@ -1,0 +1,4 @@
+node_modules/
+.env
+# Downloaded and generated data stays out of git
+data/
