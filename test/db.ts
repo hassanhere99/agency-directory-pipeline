@@ -8,14 +8,19 @@ export async function connectTestSchema() {
   const connectionString = process.env.DATABASE_URL;
   if (!connectionString) throw new Error("DATABASE_URL is not set. See .env.example.");
   const schema = `test_${process.pid}_${Date.now()}`;
-  const client = new pg.Client({ connectionString, options: `-c search_path=${schema}` });
+  const connection = { connectionString, options: `-c search_path=${schema}` };
+  const client = new pg.Client(connection);
   await client.connect();
   await client.query(`CREATE SCHEMA ${schema}`);
 
   return {
     client,
+    /** For code that opens its own connections to the same schema. */
+    connection,
     async drop() {
       await client.query(`DROP SCHEMA ${schema} CASCADE`);
+      // The job queue's schema, if the test started one.
+      await client.query(`DROP SCHEMA IF EXISTS pgboss_${schema} CASCADE`);
       await client.end();
     },
   };

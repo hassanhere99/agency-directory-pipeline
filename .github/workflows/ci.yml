@@ -35,6 +35,11 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # The headless Chromium that the pinned playwright-core expects.
+      - run: pnpm exec playwright-core install --with-deps --only-shell chromium
+      # Chromium's sandbox needs unprivileged user namespaces, which Ubuntu restricts. Allowing
+      # them on this throwaway runner lets the browser tests run with the sandbox on.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: pnpm lint
       - run: pnpm typecheck
       - run: pnpm test

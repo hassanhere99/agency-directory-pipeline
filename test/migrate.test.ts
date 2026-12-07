@@ -12,6 +12,10 @@ afterAll(async () => {
 });
 
 it("applies each migration once", async () => {
-  expect(await migrate(db.client)).toEqual(["001_agencies.sql", "002_sources.sql"]);
+  expect(await migrate(db.client)).toEqual([
+    "001_agencies.sql",
+    "002_sources.sql",
+    "003_crawl.sql",
+  ]);
   expect(await migrate(db.client)).toEqual([]);
 });

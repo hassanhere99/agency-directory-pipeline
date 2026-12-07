@@ -55,6 +55,25 @@ export async function confirmSource(client: pg.Client, ncesId: string, url: stri
   if (result.rowCount === 0) throw new Error(`No agency with NCES id ${ncesId}`);
 }
 
+/** Overrides how a district's directory is fetched. Null goes back to deciding per page. */
+export async function setFetchMode(
+  client: pg.Client,
+  ncesId: string,
+  mode: "static" | "browser" | null,
+): Promise<void> {
+  const agency = await client.query("SELECT 1 FROM agencies WHERE nces_id = $1", [ncesId]);
+  if (agency.rowCount === 0) throw new Error(`No agency with NCES id ${ncesId}`);
+  if (mode === null) {
+    await client.query("DELETE FROM source_fetch_modes WHERE nces_id = $1", [ncesId]);
+  } else {
+    await client.query(
+      `INSERT INTO source_fetch_modes (nces_id, mode) VALUES ($1, $2)
+       ON CONFLICT (nces_id) DO UPDATE SET mode = $2`,
+      [ncesId, mode],
+    );
+  }
+}
+
 export type Source = {
   nces_id: string;
   name: string;

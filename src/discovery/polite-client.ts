@@ -13,6 +13,9 @@ const ROBOTS_TOKEN = "agency-directory-pipeline";
 const REQUEST_TIMEOUT_MS = 20_000;
 const MAX_CRAWL_DELAY_S = 30;
 const MAX_ROBOTS_REDIRECTS = 5;
+const MAX_REDIRECTS = 10;
+/** RFC 9309 says not to use a cached robots.txt for more than 24 hours. */
+const ROBOTS_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 /** Builds the User-Agent. Refuses to continue without an address a site owner can write to. */
 export function userAgentFor(contactEmail: string | undefined): string {
@@ -62,7 +65,9 @@ export class PoliteHttpClient extends BaseHttpClient {
   #agent: Agent;
   #lastRequestEnd = new Map<string, number>();
   #crawlDelayMs = new Map<string, number>();
-  #robots = new Map<string, Robots>();
+  #robots = new Map<string, { readAt: number; robots: Promise<Robots> }>();
+  /** The last request queued for each host. */
+  #turns = new Map<string, Promise<unknown>>();
   #requestsLeft = 0;
   #stopReason = "";
 
@@ -117,21 +122,55 @@ export class PoliteHttpClient extends BaseHttpClient {
     if (this.siteHost && !isOnSite(url, this.siteHost)) {
       throw new Refused("off_site", url.href, "on another host");
     }
+    return this.#allowedByRobots(url, Object.fromEntries(request.headers), init?.signal);
+  }
+
+  /**
+   * A script or data request made by a page that is being rendered. It may be on another
+   * host. Every other rule applies, and redirects are followed here, one checked hop at a
+   * time, so the browser never sees one.
+   */
+  async subresource(url: URL, headers: Record<string, string>, signal: AbortSignal) {
+    let target = url;
+    let sent = headers;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      const response = await this.#allowedByRobots(target, sent, signal);
+      const location = response.headers.get("location");
+      if (response.status < 300 || response.status >= 400 || !location) return response;
+      const next = new URL(location, target);
+      if (next.origin !== target.origin) {
+        const { authorization: _, ...rest } = sent;
+        sent = rest;
+      }
+      target = next;
+    }
+    throw new Error(`too many redirects: ${url.href}`);
+  }
+
+  async #allowedByRobots(url: URL, headers: Record<string, string>, signal?: AbortSignal | null) {
     const robots = await this.#robotsFor(url);
     if (robots.rules.isAllowed(url.href, ROBOTS_TOKEN) === false) {
       throw new Refused("robots", url.href, robots.why);
     }
-    return this.#send(url, Object.fromEntries(request.headers), init?.signal);
+    return this.#send(url, headers, signal);
   }
 
   /**
    * RFC 9309: a 4xx robots.txt allows everything. A 5xx or 429 disallows everything.
    * If it cannot be fetched at all, the error goes to the caller and nothing is requested.
    */
-  async #robotsFor(url: URL): Promise<Robots> {
+  #robotsFor(url: URL): Promise<Robots> {
     const cached = this.#robots.get(url.origin);
-    if (cached) return cached;
+    if (cached && Date.now() - cached.readAt < ROBOTS_MAX_AGE_MS) return cached.robots;
 
+    // The promise is cached, so requests made at the same time read robots.txt once.
+    const robots = this.#readRobots(url);
+    this.#robots.set(url.origin, { readAt: Date.now(), robots });
+    robots.catch(() => this.#robots.delete(url.origin));
+    return robots;
+  }
+
+  async #readRobots(url: URL): Promise<Robots> {
     let target = new URL("/robots.txt", url);
     let response = await this.#send(target, {});
     for (let hop = 0; hop < MAX_ROBOTS_REDIRECTS; hop++) {
@@ -159,14 +198,26 @@ export class PoliteHttpClient extends BaseHttpClient {
       throw new Refused("robots", url.href, message);
     }
     this.#crawlDelayMs.set(url.hostname, crawlDelay * 1000);
+    return { rules, why };
+  }
 
-    const robots = { rules, why };
-    this.#robots.set(url.origin, robots);
-    return robots;
+  /**
+   * Requests to one host take turns. Without this, requests started together (a browser does
+   * that) would all wait the same delay and then go out at once.
+   */
+  #send(url: URL, headers: Record<string, string>, signal?: AbortSignal | null) {
+    const previous = this.#turns.get(url.hostname) ?? Promise.resolve();
+    const response = previous.then(() => this.#sendNow(url, headers, signal));
+    this.#turns.set(
+      url.hostname,
+      response.catch(() => {}),
+    );
+    return response;
   }
 
   /** Sends one request, without following redirects, and reads the whole body. */
-  async #send(url: URL, headers: Record<string, string>, signal?: AbortSignal | null) {
+  async #sendNow(url: URL, headers: Record<string, string>, signal?: AbortSignal | null) {
+    signal?.throwIfAborted();
     if (url.protocol !== "http:" && url.protocol !== "https:") {
       throw new Refused("address", url.href, `not an http or https URL: ${url.href}`);
     }

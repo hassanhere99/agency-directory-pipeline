@@ -111,3 +111,72 @@
 - Why: no requests for districts that should not be in the directory, and a new or misread
   value cannot silently drop a district.
 - Cost: it is the status at the start of the school year, so a later closure is missed.
+
+## A job queue in Postgres, not a workflow orchestrator
+
+- Choice: pg-boss, one job per district, in the database we already have.
+- Rejected: Airflow or Temporal, and a queue in Redis.
+- Why: the work is a flat list of independent jobs that need retries, backoff, a failed state
+  and a cron entry. Nothing else has to be deployed, and a run's rows and jobs are written in
+  one transaction.
+- Cost: this is a job queue, not an orchestrator. It has no view of steps that depend on each
+  other, no backfills, no web UI here and no replay of a half finished function: resuming a
+  district is our own code over `page_fetches`. If later stages become a graph, revisit this.
+
+## Heartbeats to notice a dead worker
+
+- Choice: a 30 s heartbeat on crawl jobs, plus a 2 hour expiry.
+- Rejected: expiry alone (15 minutes by default), or failing every active job at start up.
+- Why: pg-boss 12 leaves the job of a dead worker `active` until its supervisor finds the
+  heartbeat or expiry overdue.
+- Cost: recovery takes the heartbeat plus the retry delay, and uses up a retry.
+
+## One worker, enforced by an advisory lock
+
+- Choice: `discover` and `crawl work` take the same lock and refuse to start without it.
+- Rejected: keeping the per-host delay in Postgres so that workers can share it.
+- Why: the delay and `robots.txt` cache stay simple and in memory.
+- Cost: no parallel crawling, even of different hosts. A state takes as long as the sum of
+  its sites.
+
+## Resume from saved pages, not from a crawl queue on disk
+
+- Choice: each saved page records its pagination links, and a resumed crawl follows them
+  without fetching the page.
+- Rejected: Crawlee's persistent request queue.
+- Why: one source of truth, in the same database as the results.
+- Cost: whatever a crawl learns from a page has to be stored with it, including what the
+  browser was refused, or a resumed run would look complete when it was not.
+
+## The browser reaches the network only through our client
+
+- Choice: intercept every request and answer it from `PoliteHttpClient`, and give Chromium a
+  proxy that drops everything else.
+- Rejected: Crawlee's `PlaywrightCrawler` with rules added in hooks.
+- Why: the browser follows redirects without asking the interceptor again, and sockets in
+  workers are not intercepted. With a dead proxy, whatever we miss fails closed.
+- Cost: no cookies, `POST` or frames, requests go out one at a time per host, and we own the
+  code. `playwright-core` is pinned because each version needs its own Chromium build.
+
+## Compare visible text, not bytes
+
+- Choice: hash normalised text and keep the raw hash beside it.
+- Rejected: raw bytes, or comparing extracted records.
+- Why: tokens and timestamps change the bytes on every load, and extraction does not exist
+  yet.
+- Cost: false alarms and misses, listed in the README.
+
+## No conditional requests
+
+- Choice: download every page on every run.
+- Rejected: `ETag` and `If-Modified-Since`.
+- Why: a 304 would need its own path through pagination and rendering, and a page drawn by a
+  script can change while its HTML does not.
+- Cost: more bandwidth for sites that support them.
+
+## Chromium sandbox on, with an explicit way to turn it off
+
+- Choice: `chromiumSandbox: true`, and `CRAWL_BROWSER_SANDBOX=off` as the only way around it.
+- Rejected: Playwright's default of no sandbox, or retrying without it when a launch fails.
+- Why: the pages are untrusted and the crawler may run on a personal machine.
+- Cost: it does not start as root or on some systems until someone decides what to do.
