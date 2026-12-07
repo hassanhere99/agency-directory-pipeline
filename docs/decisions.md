@@ -145,7 +145,8 @@
   without fetching the page.
 - Rejected: Crawlee's persistent request queue.
 - Why: one source of truth, in the same database as the results.
-- Cost: notes about requests refused while rendering a saved page are not carried over.
+- Cost: whatever a crawl learns from a page has to be stored with it, including what the
+  browser was refused, or a resumed run would look complete when it was not.
 
 ## The browser reaches the network only through our client
 
@@ -172,3 +173,10 @@
 - Why: a 304 would need its own path through pagination and rendering, and a page drawn by a
   script can change while its HTML does not.
 - Cost: more bandwidth for sites that support them.
+
+## Chromium sandbox on, with an explicit way to turn it off
+
+- Choice: `chromiumSandbox: true`, and `CRAWL_BROWSER_SANDBOX=off` as the only way around it.
+- Rejected: Playwright's default of no sandbox, or retrying without it when a launch fails.
+- Why: the pages are untrusted and the crawler may run on a personal machine.
+- Cost: it does not start as root or on some systems until someone decides what to do.

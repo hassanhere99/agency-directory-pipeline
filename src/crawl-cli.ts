@@ -66,13 +66,15 @@ async function work(connection: Connection, untilEmpty: boolean): Promise<void> 
     console.log("Stopping. The district in progress goes back to the queue.");
     stop.abort(new Error("the worker was stopped"));
   };
+  const renderer = new Renderer(userAgent);
+  if (!renderer.sandbox) console.warn("CRAWL_BROWSER_SANDBOX=off: Chromium runs unsandboxed.");
   process.once("SIGINT", interrupt);
   process.once("SIGTERM", interrupt);
   try {
     await runWorker({
       connection,
       http,
-      renderer: new Renderer(userAgent),
+      renderer,
       dataDir: process.env.DATA_DIR || "data/pages",
       signal: stop.signal,
       untilEmpty,

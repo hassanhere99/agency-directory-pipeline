@@ -149,7 +149,8 @@ async function crawlJob(
   if (district?.outcome !== "pending") return;
 
   const saved = await client.query<SavedPage>(
-    `SELECT url, final_url AS "finalUrl", next_urls AS "nextUrls", fetched_with AS "fetchedWith"
+    `SELECT url, final_url AS "finalUrl", next_urls AS "nextUrls", fetched_with AS "fetchedWith",
+            problems
      FROM page_fetches WHERE run_id = $1 AND nces_id = $2 AND status BETWEEN 200 AND 299`,
     [runId, ncesId],
   );

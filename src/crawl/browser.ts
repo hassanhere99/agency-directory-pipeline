@@ -1,4 +1,6 @@
 import { createServer, type Server } from "node:net";
+import { stripVTControlCharacters } from "node:util";
+import { NonRetryableError } from "@crawlee/cheerio";
 import { type Browser, chromium, type Request as PageRequest, type Route } from "playwright-core";
 import { type PoliteHttpClient, Refused } from "../discovery/polite-client.ts";
 
@@ -11,6 +13,9 @@ const DROPPED_RESPONSE_HEADERS = new Set([
   "transfer-encoding",
   "set-cookie",
 ]);
+
+/** Chromium could not be launched. Asking again would give the same answer. */
+export class BrowserNotStarted extends NonRetryableError {}
 
 export type Fetched = {
   url: string;
@@ -33,6 +38,8 @@ export type Rendered = {
 export class Renderer {
   #started: Promise<{ browser: Browser; deadEnd: Server }> | null = null;
   #userAgent: string;
+  /** On unless CRAWL_BROWSER_SANDBOX is "off". Never turned off by a failed launch. */
+  readonly sandbox = process.env.CRAWL_BROWSER_SANDBOX !== "off";
   /** Connections the browser tried to make by itself. All were dropped. */
   escaped = 0;
   /** Scripts already fetched for the current district, so each is requested once. */
@@ -132,8 +139,11 @@ export class Renderer {
 
   async close(): Promise<void> {
     if (!this.#started) return;
-    const { browser, deadEnd } = await this.#started;
+    // A launch that failed was reported by render(), and left nothing to close.
+    const started = await this.#started.catch(() => null);
     this.#started = null;
+    if (!started) return;
+    const { browser, deadEnd } = started;
     await browser.close();
     await new Promise((done) => deadEnd.close(done));
   }
@@ -148,7 +158,9 @@ export class Renderer {
     // Playwright also sends loopback addresses to the proxy, which Chromium would not.
     // With a proxy set, Chromium also sends no WebTransport traffic, even from a worker.
     // That was checked by hand on Chromium 153, not by a test.
-    const browser = await chromium.launch({
+    const launch = chromium.launch({
+      // Playwright's default is off. The pages rendered here are not trusted.
+      chromiumSandbox: this.sandbox,
       // By default Playwright ends the process on these, before the worker can put its job
       // back. close() shuts the browser down instead.
       handleSIGINT: false,
@@ -157,8 +169,26 @@ export class Renderer {
       proxy: { server: `http://127.0.0.1:${port}` },
       args: ["--force-webrtc-ip-handling-policy=disable_non_proxied_udp"],
     });
+    const browser = await launch.catch((error: Error) => {
+      deadEnd.close();
+      throw new BrowserNotStarted(launchFailure(this.sandbox, error));
+    });
     return { browser, deadEnd };
   }
+}
+
+function launchFailure(sandbox: boolean, error: Error): string {
+  // Playwright's message goes on for pages. The line Chromium wrote says why.
+  const lines = stripVTControlCharacters(error.message).split("\n");
+  const logged = lines.find((line) => line.includes(":ERROR:"))?.replace(/^.*:ERROR:\S+ /, "");
+  const cause = logged ?? lines[0];
+  if (!sandbox) return `Chromium did not start: ${cause}`;
+  return (
+    `Chromium did not start with its sandbox: ${cause}\n` +
+    "If the sandbox cannot start here (running as root, some containers and CI runners), " +
+    "you can set CRAWL_BROWSER_SANDBOX=off. A browser bug in a hostile page could then run " +
+    "code as your user: read your files and reach your network, bypassing every crawl rule."
+  );
 }
 
 function frameOf(request: PageRequest) {

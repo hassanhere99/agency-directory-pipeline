@@ -228,11 +228,22 @@ cap, the size limit and the public address rule apply to it.
 - It waits until the network has been quiet for half a second. Content requested after a
   longer pause is missed.
 
+#### The sandbox
+
+Chromium runs **with its sandbox on**. If it cannot start that way, the district fails with a
+message saying so, and nothing is retried without it. The sandbox cannot start as root, in
+some containers, or where unprivileged user namespaces are restricted, as on recent Ubuntu
+(`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` allows them, for the whole
+machine).
+
+`CRAWL_BROWSER_SANDBOX=off` turns it off, and the worker says so when it starts. A browser
+bug in a hostile page could then run code as your user: read your files, reach your network
+and bypass every rule above. Use it only in a container or virtual machine with nothing in it
+worth stealing. The tests set it themselves when run as root.
+
 Gaps that remain:
 
-- Chromium runs **without its sandbox** (Playwright's default). A browser exploit on a
-  hostile page would bypass every rule above. Run the worker in a container as a user with
-  nothing worth stealing, and with outbound traffic filtered if you can.
+- The sandbox limits what a browser bug can do, but does not rule one out.
 - Whether Chromium makes DNS lookups of its own for names on a page was not checked.
 - That the proxy also stops WebTransport was checked by hand, not by a test.
 
@@ -260,6 +271,9 @@ byte for byte.
   hidden by obfuscation such as Cloudflare's email protection, and a directory the crawl did
   not render or paginate (an empty shell always looks unchanged).
 - Content hidden by a CSS class or file is still counted.
+- A page is reported as gone only when the latest crawl of its district was complete: not
+  truncated, and with nothing refused or missing. A district where the browser is refused
+  something on every run therefore never reports a gone page.
 
 `ETag` and `Last-Modified` are not used: every page is downloaded each run.
 

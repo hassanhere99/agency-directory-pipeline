@@ -81,7 +81,7 @@ function directory(name: string, token = "1") {
 const enqueue = (options: Partial<EnqueueOptions> = {}) =>
   enqueueRun(db.client, boss, { state: "CA", ...options });
 
-async function work(): Promise<string[]> {
+async function work(onLine: (line: string) => void = () => {}): Promise<string[]> {
   const http = sites.client();
   const lines: string[] = [];
   try {
@@ -93,7 +93,10 @@ async function work(): Promise<string[]> {
       signal: new AbortController().signal,
       untilEmpty: true,
       superviseSeconds: 1,
-      log: (line) => lines.push(line),
+      log: (line) => {
+        lines.push(line);
+        onLine(line);
+      },
     });
   } finally {
     await http.close();
@@ -201,6 +204,40 @@ it("stores each page and tells a changed page from one that only looks different
   expect((await status()).gone).toEqual([
     { ncesId: "0699901", url: sites.at("one.test/staff?page=2") },
   ]);
+});
+
+it("remembers what the browser was refused when a crawl is resumed", async () => {
+  await addAgency("0699901");
+  await addCandidate("0699901", 1, sites.at("one.test/staff"));
+  // Page 2 is linked in the HTML, page 3 only by what a script fetches.
+  sites.routes.set("one.test/staff", {
+    body: `<body><a href="/staff?page=2">2</a><script>
+      fetch("/more").then((r) => r.text()).then((href) =>
+        document.body.insertAdjacentHTML("beforeend", '<a href="' + href + '">3</a>'));
+    </script></body>`,
+  });
+  sites.routes.set("one.test/more", text("/staff?page=3"));
+  sites.routes.set("one.test/staff?page=2", page("Two"));
+  sites.routes.set("one.test/staff?page=3", page("Three"));
+  await enqueue();
+  await work();
+  expect((await status()).pages).toMatchObject({ new: 3 });
+
+  // Now the script's request is refused, and the attempt fails after page 1 is saved.
+  sites.routes.set("one.test/robots.txt", text("User-agent: *\nDisallow: /more"));
+  sites.routes.set("one.test/staff?page=2", { status: 503 });
+  await enqueue();
+  const lines = await work((line) => {
+    if (line.includes("attempt failed")) sites.routes.set("one.test/staff?page=2", page("Two"));
+  });
+
+  expect(lines).toHaveLength(2);
+  const resumed = await status();
+  expect(resumed.districts).toMatchObject([
+    { state: "done", reason: "1 x disallowed by robots.txt" },
+  ]);
+  // Page 3 was not looked for, so it is not reported as gone.
+  expect(resumed.gone).toEqual([]);
 });
 
 it("records that the page cap cut a district short", async () => {

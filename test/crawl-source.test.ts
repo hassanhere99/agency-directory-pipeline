@@ -109,6 +109,7 @@ describe("static crawl", () => {
       finalUrl: sites.at(n === 1 ? "district.test/staff" : "district.test/staff?page=2"),
       nextUrls: [sites.at(`district.test/staff?page=${n + 1}`)],
       fetchedWith: "static",
+      problems: [],
     }));
 
     const result = await crawl({}, saved);

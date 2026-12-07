@@ -50,6 +50,8 @@ CREATE TABLE page_fetches (
   change          text CHECK (change IN ('new', 'changed', 'unchanged')),
   -- Pagination links on this page, so a resumed crawl need not fetch it again.
   next_urls       text[] NOT NULL,
+  -- Requests the browser was refused while rendering it, kept for the same reason.
+  problems        text[] NOT NULL,
   fetched_at      timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (run_id, nces_id, url),
   FOREIGN KEY (run_id, nces_id) REFERENCES crawl_districts

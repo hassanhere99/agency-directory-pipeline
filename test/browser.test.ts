@@ -1,9 +1,15 @@
 import { createSocket, type Socket } from "node:dgram";
 import { createServer, type Server } from "node:net";
 import { setTimeout as sleep } from "node:timers/promises";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { chromium } from "playwright-core";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { Renderer } from "../src/crawl/browser.ts";
-import { crawlSource, type Page, type Source } from "../src/crawl/crawl-source.ts";
+import {
+  crawlSource,
+  type Page,
+  PermanentFailure,
+  type Source,
+} from "../src/crawl/crawl-source.ts";
 import type { PoliteClientOptions } from "../src/discovery/polite-client.ts";
 import { redirect, startSites, text } from "./site.ts";
 
@@ -60,12 +66,16 @@ function app(code: string, head = "") {
   });
 }
 
-async function crawl(source: Partial<Source> = {}, options: Partial<PoliteClientOptions> = {}) {
+async function crawl(
+  source: Partial<Source> = {},
+  options: Partial<PoliteClientOptions> = {},
+  using = renderer,
+) {
   const http = sites.client(options);
   const pages: Page[] = [];
   try {
     const result = await crawlSource(
-      { http, renderer, signal: new AbortController().signal },
+      { http, renderer: using, signal: new AbortController().signal },
       {
         url: sites.at("district.test/staff"),
         mode: null,
@@ -83,6 +93,48 @@ async function crawl(source: Partial<Source> = {}, options: Partial<PoliteClient
     await http.close();
   }
 }
+
+describe("browser sandbox", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+  const refuseToStart = () =>
+    vi.spyOn(chromium, "launch").mockRejectedValue(new Error("no usable sandbox"));
+
+  it("is asked for by default, and a failed launch fails the district without a retry", async () => {
+    vi.stubEnv("CRAWL_BROWSER_SANDBOX", undefined);
+    const launch = refuseToStart();
+    const own = new Renderer("agency-directory-pipeline/test");
+    app("");
+
+    const failure = await crawl({}, {}, own).catch((error: unknown) => error);
+
+    expect(failure).toBeInstanceOf(PermanentFailure);
+    expect(String(failure)).toContain("no usable sandbox");
+    expect(String(failure)).toContain("CRAWL_BROWSER_SANDBOX=off");
+    expect(String(failure)).toContain("read your files");
+    // One launch: nothing tried again without the sandbox.
+    expect(launch.mock.calls).toMatchObject([[{ chromiumSandbox: true }]]);
+    await own.close();
+  });
+
+  it.each([
+    ["off", false],
+    ["false", true],
+    ["", true],
+  ])("with CRAWL_BROWSER_SANDBOX=%j is %j", async (value, sandbox) => {
+    vi.stubEnv("CRAWL_BROWSER_SANDBOX", value);
+    const launch = refuseToStart();
+    const own = new Renderer("agency-directory-pipeline/test");
+    app("");
+
+    await expect(crawl({}, {}, own)).rejects.toThrow("did not start");
+
+    expect(launch.mock.calls).toMatchObject([[{ chromiumSandbox: sandbox }]]);
+    await own.close();
+  });
+});
 
 describe("browser fallback", () => {
   it("renders a page drawn by JavaScript and follows the links it draws", async () => {

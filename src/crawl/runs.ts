@@ -138,17 +138,19 @@ export async function savePage(
        ORDER BY run_id DESC LIMIT 1
      )
      INSERT INTO page_fetches (run_id, nces_id, url, final_url, status, fetched_with,
-       raw_sha256, rendered_sha256, content_sha256, next_urls, change)
+       raw_sha256, rendered_sha256, content_sha256, next_urls, change, problems)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10,
        CASE WHEN NOT $11 THEN NULL
             WHEN NOT EXISTS (SELECT 1 FROM previous) THEN 'new'
             WHEN (SELECT content_sha256 FROM previous) = $9 THEN 'unchanged'
-            ELSE 'changed' END)
+            ELSE 'changed' END,
+       $12)
      ON CONFLICT (run_id, nces_id, url) DO UPDATE SET
        final_url = excluded.final_url, status = excluded.status,
        fetched_with = excluded.fetched_with, raw_sha256 = excluded.raw_sha256,
        rendered_sha256 = excluded.rendered_sha256, content_sha256 = excluded.content_sha256,
-       next_urls = excluded.next_urls, change = excluded.change, fetched_at = now()`,
+       next_urls = excluded.next_urls, change = excluded.change, problems = excluded.problems,
+       fetched_at = now()`,
     [
       runId,
       ncesId,
@@ -161,6 +163,7 @@ export async function savePage(
       contentHash,
       page.nextUrls,
       ok,
+      page.problems,
     ],
   );
 }

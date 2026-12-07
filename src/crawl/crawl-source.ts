@@ -2,7 +2,7 @@ import { HttpCrawler, LogLevel, log, MemoryStorageBackend, SessionError } from "
 import { load } from "cheerio";
 import { type PoliteHttpClient, Refused } from "../discovery/polite-client.ts";
 import { urlKey } from "../discovery/url.ts";
-import type { Fetched, Renderer } from "./browser.ts";
+import { BrowserNotStarted, type Fetched, type Renderer } from "./browser.ts";
 import { needsBrowser } from "./content.ts";
 import { paginationLinks } from "./pagination.ts";
 
@@ -30,6 +30,8 @@ export type Page = {
   /** What change detection looks at: the rendered document, else the body if it is HTML. */
   html: string | null;
   nextUrls: string[];
+  /** Requests the browser was refused while rendering this page. */
+  problems: string[];
 };
 
 /** A page already saved in this run. It is not fetched again. */
@@ -38,6 +40,7 @@ export type SavedPage = {
   finalUrl: string;
   nextUrls: string[];
   fetchedWith: FetchMode;
+  problems: string[];
 };
 
 export type CrawlResult = { truncated: boolean; notes: string | null };
@@ -61,6 +64,7 @@ export async function crawlSource(
   const savedByKey = new Map(saved.map((page) => [key(page.url), page]));
   const planned = new Set<string>();
   const problems = new Map<string, number>();
+  const note = (problem: string) => problems.set(problem, (problems.get(problem) ?? 0) + 1);
   let mode = source.mode ?? savedByKey.get(key(source.url))?.fetchedWith ?? null;
   let truncated = false;
   // Why the whole attempt must be repeated, and why the first page cannot be had at all.
@@ -86,6 +90,8 @@ export async function crawlSource(
       const done = savedByKey.get(key(url));
       if (done) {
         planned.add(key(done.finalUrl));
+        // What was missing when it was saved is still missing from this run.
+        for (const problem of done.problems) note(problem);
         waiting.push(...done.nextUrls);
       } else {
         toFetch.push(url);
@@ -96,7 +102,6 @@ export async function crawlSource(
 
   const raw = new Map<string, Buffer>();
   const statuses = new Map<string, number>();
-  const note = (problem: string) => problems.set(problem, (problems.get(problem) ?? 0) + 1);
 
   const crawler = new HttpCrawler({
     httpClient: http,
@@ -123,6 +128,7 @@ export async function crawlSource(
       const isHtml = /html/.test(contentType.type);
       let html = isHtml ? await decode(body, response.headers.get("content-type")) : null;
       let rendered: string | null = null;
+      let refused: string[] = [];
 
       if (ok && html !== null) {
         mode ??= needsBrowser(html) ? "browser" : "static";
@@ -134,7 +140,8 @@ export async function crawlSource(
             body,
           };
           const result = await renderer.render(http, document, signal);
-          for (const problem of result.problems) note(problem);
+          refused = result.problems;
+          for (const problem of refused) note(problem);
           rendered = html = result.html;
         }
       }
@@ -149,6 +156,7 @@ export async function crawlSource(
         rendered,
         html,
         nextUrls,
+        problems: refused,
       });
       planned.add(key(finalUrl.href));
 
@@ -167,6 +175,11 @@ export async function crawlSource(
       const status = statuses.get(request.url);
       const forbidden = status === 401 || status === 403;
       let problem: string;
+      if (error instanceof BrowserNotStarted) {
+        // Fails the district whichever page it was, rather than leaving it half rendered.
+        fatal = error.message;
+        return;
+      }
       if (error instanceof Refused && error.reason === "limit" && status !== 429) {
         truncated = true;
         problem = error.message;
