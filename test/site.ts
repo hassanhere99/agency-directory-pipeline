@@ -4,7 +4,8 @@ import { type PoliteClientOptions, PoliteHttpClient } from "../src/discovery/pol
 
 export type Reply =
   | { status?: number; headers?: Record<string, string>; body?: string }
-  | "hang up";
+  | "hang up"
+  | "no answer";
 
 /**
  * Synthetic sites on one local server. Routes are keyed by host name and path, such as
@@ -22,6 +23,7 @@ export async function startSites() {
       request.socket.destroy();
       return;
     }
+    if (reply === "no answer") return;
     response.writeHead(reply.status ?? 200, { "content-type": "text/html", ...reply.headers });
     response.end(reply.body ?? "");
   });
@@ -32,26 +34,35 @@ export async function startSites() {
   return {
     routes,
     requests,
+    server,
     port,
     /** "district.test/staff" as a URL on this server. */
     at,
     paths: () => requests.map((request) => request.url),
     /** A client that can reach this server, and nothing else that is not public. */
-    client: (options: Partial<PoliteClientOptions> = {}) =>
-      new PoliteHttpClient({
-        userAgent: "agency-directory-pipeline/test",
-        delayMs: 0,
-        allowAddresses: ["127.0.0.1"],
-        // Every .test name is this server, except one that points inside a private network.
-        resolve: async (hostname) => {
-          if (!hostname.endsWith(".test")) throw new Error(`no such host: ${hostname}`);
-          const address = hostname === "internal.test" ? "10.0.0.5" : "127.0.0.1";
-          return [{ address, family: 4 }];
-        },
-        ...options,
+    client: testClient,
+    close: () =>
+      new Promise((done) => {
+        server.close(done);
+        server.closeAllConnections();
       }),
-    close: () => new Promise((done) => server.close(done)),
   };
+}
+
+/** A client that can reach the local test server, and nothing else that is not public. */
+export function testClient(options: Partial<PoliteClientOptions> = {}) {
+  return new PoliteHttpClient({
+    userAgent: "agency-directory-pipeline/test",
+    delayMs: 0,
+    allowAddresses: ["127.0.0.1"],
+    // Every .test name is this server, except one that points inside a private network.
+    resolve: async (hostname) => {
+      if (!hostname.endsWith(".test")) throw new Error(`no such host: ${hostname}`);
+      const address = hostname === "internal.test" ? "10.0.0.5" : "127.0.0.1";
+      return [{ address, family: 4 }];
+    },
+    ...options,
+  });
 }
 
 export const page = (title: string, links: [href: string, text: string][] = [], extra = "") => ({
